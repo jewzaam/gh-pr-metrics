@@ -272,6 +272,9 @@ class GitHubClient:
             return response.json()
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 403:
+                # Update quota from error response headers
+                if self._quota_manager:
+                    self._quota_manager.update_from_headers(e.response.headers)
                 # Check if it's actually a rate limit error
                 rate_limit = e.response.headers.get("X-RateLimit-Remaining")
                 if rate_limit == "0":
@@ -363,6 +366,9 @@ class GitHubClient:
 
             except requests.exceptions.HTTPError as e:
                 if e.response.status_code == 403:
+                    # Update quota from error response headers
+                    if self._quota_manager:
+                        self._quota_manager.update_from_headers(e.response.headers)
                     rate_limit = e.response.headers.get("X-RateLimit-Remaining")
                     if rate_limit == "0":
                         reset_time = e.response.headers.get(

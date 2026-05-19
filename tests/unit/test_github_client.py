@@ -82,6 +82,28 @@ class TestGitHubClient:
         with pytest.raises(gh_pr_metrics.GitHubAPIError, match="rate limit exceeded"):
             client.make_request(url)
 
+    def test_make_request_rate_limit_updates_quota(self, requests_mock):
+        """Test that rate limit 403 updates quota_manager before raising."""
+        url = "https://api.github.com/repos/owner/repo"
+        requests_mock.get(
+            url,
+            status_code=403,
+            headers={
+                "X-RateLimit-Remaining": "0",
+                "X-RateLimit-Limit": "5000",
+                "X-RateLimit-Reset": "1700000000",
+            },
+        )
+
+        client = gh_pr_metrics.GitHubClient(quota_manager=gh_pr_metrics.quota_manager)
+        with pytest.raises(gh_pr_metrics.GitHubAPIError, match="rate limit"):
+            client.make_request(url)
+
+        remaining, limit, reset = gh_pr_metrics.quota_manager.get_current_quota()
+        assert remaining == 0
+        assert limit == 5000
+        assert reset == 1700000000
+
     def test_make_request_404_error(self, requests_mock):
         """Test handling of 404 errors."""
         url = "https://api.github.com/repos/owner/repo"

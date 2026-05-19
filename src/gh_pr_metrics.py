@@ -23,7 +23,7 @@ import yaml
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Set
 
 try:
     import argcomplete
@@ -116,6 +116,13 @@ class Config:
         self.output_pattern: Optional[str] = config_dict.get("output_pattern")
         self.log_file: str = config_dict.get("log_file", "gh-pr-metrics.log")
         self.raw_data_dir: str = config_dict.get("raw_data_dir", DEFAULT_RAW_DATA_DIR)
+
+        # Repository exclusion
+        self.exclude_repos: Set[str] = set(config_dict.get("exclude_repos", []))
+
+    def is_repo_excluded(self, owner: str, repo: str) -> bool:
+        """Check if a repository is in the exclusion list."""
+        return f"{owner}/{repo}" in self.exclude_repos
 
     def is_ai_bot(self, login: str, comment_body: str = "") -> bool:
         """
@@ -2719,6 +2726,15 @@ def main() -> int:
                 logger.error("Failed to list repositories for %s: %s", owner, e)
                 return EXIT_ERROR
 
+        if config.exclude_repos:
+            before = len(repos_to_init)
+            repos_to_init = [
+                r for r in repos_to_init if not config.is_repo_excluded(owner, r)
+            ]
+            excluded = before - len(repos_to_init)
+            if excluded:
+                logger.info("Excluded %d repositories by config", excluded)
+
         if not repos_to_init:
             logger.error("No repositories found for owner: %s", owner)
             return EXIT_ERROR
@@ -2852,6 +2868,11 @@ def main() -> int:
                 repo = repo_info["repo"]
                 csv_file = repo_info["csv_file"]
                 last_update = repo_info["timestamp"]
+
+                if config.is_repo_excluded(owner, repo):
+                    logger.info("Skipping %s/%s: excluded by config", owner, repo)
+                    completed_repos += 1
+                    continue
 
                 if not csv_file:
                     logger.warning(

@@ -53,11 +53,11 @@ Thumbs.db
 /data/
 /data-backup/
 /pr-analysis/
-.gh-pr-metrics.yaml
+/.gh-pr-metrics.yaml
 *.csv
 
 # obsidian
 .obsidian/
 
 # Log files
-gh-pr-metrics.log
+gh-pr-metrics.log*

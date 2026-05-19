@@ -1923,6 +1923,12 @@ Environment Variables:
     )
     parser.add_argument("--debug", action="store_true", help="Enable debug logging")
     parser.add_argument(
+        "--quiet",
+        "-q",
+        action="store_true",
+        help="Suppress stderr logging (file logging continues)",
+    )
+    parser.add_argument(
         "--workers",
         type=int,
         default=None,
@@ -2473,7 +2479,7 @@ def main() -> int:
         print(f"Configuration file: {args.config}", file=sys.stderr)
         return EXIT_ERROR
 
-    setup_logging(args.debug, config.log_file)
+    setup_logging(args.debug, config.log_file, args.quiet)
 
     logger.info("GitHub PR Metrics Tool v%s", __version__)
     logger.info("Configuration file: %s", args.config)
@@ -3150,7 +3156,11 @@ def main() -> int:
 # ============================================================================
 
 
-def setup_logging(debug: bool = False, log_file: str = "gh-pr-metrics.log") -> None:
+def setup_logging(
+    debug: bool = False,
+    log_file: str = "gh-pr-metrics.log",
+    quiet: bool = False,
+) -> None:
     """Configure logging based on debug flag with file and stderr output."""
     level = logging.DEBUG if debug else logging.INFO
 
@@ -3167,10 +3177,11 @@ def setup_logging(debug: bool = False, log_file: str = "gh-pr-metrics.log") -> N
 
     root_logger.addFilter(QuotaPrefixFilter(quota_manager))
 
-    stderr_handler = logging.StreamHandler(sys.stderr)
-    stderr_handler.setLevel(level)
-    stderr_handler.setFormatter(formatter)
-    root_logger.addHandler(stderr_handler)
+    if not quiet:
+        stderr_handler = logging.StreamHandler(sys.stderr)
+        stderr_handler.setLevel(level)
+        stderr_handler.setFormatter(formatter)
+        root_logger.addHandler(stderr_handler)
 
     log_path = Path(log_file).expanduser().resolve()
     try:

@@ -100,7 +100,7 @@ def disable_file_logging(monkeypatch):
     import gh_pr_metrics
 
     # Patch setup_logging to skip file handler
-    def test_setup_logging(debug=False, log_file=None):
+    def test_setup_logging(debug=False, log_file=None, quiet=False):
         # Call original but ignore log_file argument
         import logging
         import sys

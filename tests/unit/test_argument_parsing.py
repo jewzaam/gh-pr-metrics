@@ -104,6 +104,24 @@ class TestArgumentParsing:
             args = gh_pr_metrics.parse_arguments()
             assert args.pr is None
 
+    def test_parse_arguments_with_quiet(self):
+        """Test parsing with --quiet flag."""
+        with mock.patch.object(sys, "argv", ["gh-pr-metrics", "--quiet"]):
+            args = gh_pr_metrics.parse_arguments()
+            assert args.quiet is True
+
+    def test_parse_arguments_with_quiet_short(self):
+        """Test parsing with -q short flag."""
+        with mock.patch.object(sys, "argv", ["gh-pr-metrics", "-q"]):
+            args = gh_pr_metrics.parse_arguments()
+            assert args.quiet is True
+
+    def test_parse_arguments_quiet_default(self):
+        """Test that quiet defaults to False."""
+        with mock.patch.object(sys, "argv", ["gh-pr-metrics"]):
+            args = gh_pr_metrics.parse_arguments()
+            assert args.quiet is False
+
 
 class TestExitCodes:
     """Test exit code constants follow standard naming."""
@@ -132,3 +150,29 @@ class TestLoggingSetup:
         gh_pr_metrics.setup_logging(debug=True)
         # Just verify it doesn't crash
         assert True
+
+    def test_setup_logging_quiet_skips_stream_handler(self, tmp_path):
+        """Test that quiet=True branch skips StreamHandler creation."""
+        import logging
+        from gh_pr_metrics import setup_logging as real_setup_logging
+
+        log_file = str(tmp_path / "test.log")
+
+        added_handlers = []
+        original_add = logging.getLogger().addHandler
+
+        def tracking_add(handler):
+            added_handlers.append(handler)
+            original_add(handler)
+
+        with mock.patch.object(logging.getLogger(), "addHandler", tracking_add):
+            real_setup_logging(quiet=True, log_file=log_file)
+
+        app_stream_handlers = [
+            h
+            for h in added_handlers
+            if type(h) is logging.StreamHandler
+            and hasattr(getattr(h, "stream", None), "name")
+            and getattr(h.stream, "name") == "<stderr>"
+        ]
+        assert len(app_stream_handlers) == 0

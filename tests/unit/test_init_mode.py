@@ -340,6 +340,76 @@ class TestInitMode:
                     "csv_file"
                 ] == str(csv_file)
 
+    def test_init_excludes_repos_from_config(self, requests_mock, tmp_path):
+        """Test that --init skips repos listed in exclude_repos config."""
+        state_file = tmp_path / "state.yaml"
+        output_dir = tmp_path / "data"
+        output_pattern = str(output_dir / "{owner}-{repo}.csv")
+
+        # Mock rate limit check at startup
+        requests_mock.get(
+            "https://api.github.com/rate_limit",
+            json={
+                "resources": {
+                    "core": {
+                        "limit": 5000,
+                        "remaining": 4999,
+                        "reset": 1699999999,
+                    }
+                }
+            },
+        )
+
+        # Mock listing repos — returns 3, but one is excluded
+        requests_mock.get(
+            "https://api.github.com/orgs/testowner/repos",
+            json=[
+                {"name": "repo1"},
+                {"name": "excluded-repo"},
+                {"name": "repo3"},
+            ],
+        )
+
+        # Create config with exclusion
+        config_with_exclusion = gh_pr_metrics.Config(
+            {
+                "workers": 4,
+                "log_file": "gh-pr-metrics.log",
+                "raw_data_dir": str(tmp_path / "test_raw_data"),
+                "exclude_repos": ["testowner/excluded-repo"],
+            }
+        )
+
+        with mock.patch(
+            "gh_pr_metrics.load_config", return_value=config_with_exclusion
+        ):
+            with mock.patch.object(
+                sys,
+                "argv",
+                [
+                    "gh-pr-metrics",
+                    "--init",
+                    "--owner",
+                    "testowner",
+                    "--output",
+                    output_pattern,
+                    "--start",
+                    "2024-01-01",
+                ],
+            ):
+                with mock.patch.object(
+                    gh_pr_metrics.state_manager, "_state_file", state_file
+                ):
+                    result = gh_pr_metrics.main()
+                    assert result == 0
+
+                    # Only 2 repos should be initialized (excluded-repo skipped)
+                    state = gh_pr_metrics.state_manager.load()
+                    assert len(state) == 2
+                    assert "https://github.com/testowner/repo1" in state
+                    assert "https://github.com/testowner/repo3" in state
+                    assert "https://github.com/testowner/excluded-repo" not in state
+
 
 class TestExpandPattern:
     """Test expand_output_pattern function."""

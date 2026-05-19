@@ -121,6 +121,42 @@ class TestConfigDefaults:
         assert config.log_file == "gh-pr-metrics.log"
 
 
+class TestRepoExclusion:
+    """Test repository exclusion logic."""
+
+    def test_config_exclude_repos_default(self):
+        """Test that exclude_repos defaults to empty set."""
+        config = gh_pr_metrics.Config({})
+        assert config.exclude_repos == set()
+
+    def test_config_exclude_repos_loaded(self):
+        """Test that exclude_repos is populated from config."""
+        config = gh_pr_metrics.Config({"exclude_repos": ["org/repo1", "org/repo2"]})
+        assert config.exclude_repos == {"org/repo1", "org/repo2"}
+
+    def test_is_repo_excluded_exact_match(self):
+        """Test exact owner/repo match returns True."""
+        config = gh_pr_metrics.Config({"exclude_repos": ["myorg/excluded-repo"]})
+        assert config.is_repo_excluded("myorg", "excluded-repo") is True
+
+    def test_is_repo_excluded_no_match(self):
+        """Test non-matching repo returns False."""
+        config = gh_pr_metrics.Config({"exclude_repos": ["myorg/excluded-repo"]})
+        assert config.is_repo_excluded("myorg", "other-repo") is False
+        assert config.is_repo_excluded("otherorg", "excluded-repo") is False
+
+    def test_load_config_exclude_repos(self, tmp_path):
+        """Test that exclude_repos is loaded from YAML config file."""
+        config_file = tmp_path / "config.yaml"
+        config_file.write_text("""
+exclude_repos:
+  - "org/repo-to-skip"
+  - "org/another-skip"
+""")
+        config = gh_pr_metrics.load_config(str(config_file))
+        assert config.exclude_repos == {"org/repo-to-skip", "org/another-skip"}
+
+
 class TestAIBotDetection:
     """Test AI bot detection logic."""
 

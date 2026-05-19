@@ -221,6 +221,102 @@ class TestFetchAndNormalizeTimelineEvents:
             gh_pr_metrics.fetch_and_normalize_timeline_events(client, "o", "r", 1)
 
 
+class TestPRFetcherRateLimitPropagation:
+    """Test that rate limit errors propagate instead of being swallowed."""
+
+    def test_rate_limit_on_comments_raises(self, requests_mock, default_config):
+        """Test that rate limit error on issue comments re-raises."""
+        import pytest
+        from github_api import GitHubClient, GitHubAPIError
+
+        client = GitHubClient(
+            "fake_token", gh_pr_metrics.quota_manager, gh_pr_metrics.logger
+        )
+        pr_fetcher = gh_pr_metrics.PRFetcher(
+            client,
+            gh_pr_metrics.quota_manager,
+            default_config,
+            gh_pr_metrics.logger,
+            gh_pr_metrics.state_manager,
+        )
+
+        pr = {
+            "number": 42,
+            "title": "Test",
+            "user": {"login": "u", "type": "User"},
+            "state": "open",
+            "created_at": "2024-01-01T00:00:00Z",
+            "updated_at": "2024-01-02T00:00:00Z",
+            "merged_at": None,
+            "closed_at": None,
+            "draft": False,
+            "html_url": "https://github.com/o/r/pull/42",
+            "comments_url": "https://api.github.com/repos/o/r/issues/42/comments",
+            "review_comments_url": "https://api.github.com/repos/o/r/pulls/42/comments",
+            "additions": 0,
+            "deletions": 0,
+            "changed_files": 0,
+        }
+
+        # Rate limit on issue comments
+        requests_mock.get(
+            pr["comments_url"],
+            status_code=403,
+            headers={"X-RateLimit-Remaining": "0", "X-RateLimit-Limit": "5000"},
+        )
+
+        with pytest.raises(GitHubAPIError, match="rate limit"):
+            pr_fetcher.fetch_pr_details(pr, "o", "r")
+
+    def test_non_rate_limit_error_swallowed(self, requests_mock, default_config):
+        """Test that non-rate-limit 403 is swallowed and added to fetch_errors."""
+        from github_api import GitHubClient
+
+        client = GitHubClient(
+            "fake_token", gh_pr_metrics.quota_manager, gh_pr_metrics.logger
+        )
+        pr_fetcher = gh_pr_metrics.PRFetcher(
+            client,
+            gh_pr_metrics.quota_manager,
+            default_config,
+            gh_pr_metrics.logger,
+            gh_pr_metrics.state_manager,
+        )
+
+        pr = {
+            "number": 42,
+            "title": "Test",
+            "user": {"login": "u", "type": "User"},
+            "state": "open",
+            "created_at": "2024-01-01T00:00:00Z",
+            "updated_at": "2024-01-02T00:00:00Z",
+            "merged_at": None,
+            "closed_at": None,
+            "draft": False,
+            "html_url": "https://github.com/o/r/pull/42",
+            "comments_url": "https://api.github.com/repos/o/r/issues/42/comments",
+            "review_comments_url": "https://api.github.com/repos/o/r/pulls/42/comments",
+            "additions": 0,
+            "deletions": 0,
+            "changed_files": 0,
+        }
+
+        # Permission error on comments (403 but not rate limit)
+        requests_mock.get(
+            pr["comments_url"],
+            status_code=403,
+            headers={"X-RateLimit-Remaining": "4999", "X-RateLimit-Limit": "5000"},
+        )
+        requests_mock.get(pr["review_comments_url"], json=[])
+        requests_mock.get("https://api.github.com/repos/o/r/pulls/42/reviews", json=[])
+        requests_mock.get("https://api.github.com/repos/o/r/issues/42/events", json=[])
+
+        result = pr_fetcher.fetch_pr_details(pr, "o", "r")
+        assert "fetch_errors" in result
+        assert len(result["fetch_errors"]) == 1
+        assert "issue_comments" in result["fetch_errors"][0]
+
+
 class TestReadyForReviewTime:
     """Test ready for review timestamp determination."""
 

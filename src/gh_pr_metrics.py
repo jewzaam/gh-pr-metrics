@@ -896,6 +896,8 @@ class PRFetcher:
                     }
                 )
         except GitHubAPIError as e:
+            if "rate limit" in str(e).lower():
+                raise
             self.logger.warning(
                 "Failed to fetch issue comments for PR #%d: %s", pr_number, e
             )
@@ -923,6 +925,8 @@ class PRFetcher:
                     }
                 )
         except GitHubAPIError as e:
+            if "rate limit" in str(e).lower():
+                raise
             self.logger.warning(
                 "Failed to fetch review comments for PR #%d: %s", pr_number, e
             )
@@ -946,6 +950,8 @@ class PRFetcher:
                     }
                 )
         except GitHubAPIError as e:
+            if "rate limit" in str(e).lower():
+                raise
             self.logger.warning("Failed to fetch reviews for PR #%d: %s", pr_number, e)
             fetch_errors.append(f"reviews: {e}")
 
@@ -956,6 +962,8 @@ class PRFetcher:
                 self.github_client, owner, repo, pr_number
             )
         except GitHubAPIError as e:
+            if "rate limit" in str(e).lower():
+                raise
             self.logger.warning(
                 "Failed to fetch timeline events for PR #%d: %s",
                 pr_number,
@@ -2306,6 +2314,17 @@ def process_repository(
                             updated_str,
                         )
                     except Exception as e:
+                        error_msg = str(e)
+                        if "rate limit" in error_msg.lower():
+                            logger.error(
+                                "[%s] %s: Rate limit hit on PR #%d, stopping",
+                                repo_ctx,
+                                chunk_info_str,
+                                pr_number,
+                            )
+                            for f in future_to_pr:
+                                f.cancel()
+                            raise GitHubAPIError(error_msg)
                         logger.error(
                             "[%s] %s: Failed to process PR #%d: %s",
                             repo_ctx,

@@ -88,13 +88,13 @@ def get_tracked_repos_with_csv(
 
                 csv_file = entry.get("csv_file")
                 if not csv_file:
-                    logging.debug("Skipping %s/%s: no CSV file in state", owner, repo)
+                    logging.warning("Skipping %s/%s: no CSV file in state", owner, repo)
                     continue
 
                 # Check if CSV file exists
                 csv_path = Path(csv_file)
                 if not csv_path.exists():
-                    logging.debug(
+                    logging.warning(
                         "Skipping %s/%s: CSV file not found: %s", owner, repo, csv_file
                     )
                     continue
@@ -133,6 +133,11 @@ def read_prs_from_csv(
                     if created_at.tzinfo is None:
                         created_at = created_at.replace(tzinfo=timezone.utc)
                 except Exception:
+                    logging.warning(
+                        "Skipping row in %s: unparseable created_at %r",
+                        csv_file,
+                        created_at_str,
+                    )
                     continue
 
                 # Filter by start date
@@ -157,8 +162,10 @@ def fetch_pr_details(
     client: GitHubClient, owner: str, repo: str, pr_number: int
 ) -> Optional[Dict[str, Any]]:
     """
-    Fetch complete PR details including all comments and reviews.
+    Fetch PR details including comments and reviews.
     Returns dict with structured data ready for JSON serialization.
+    A failed comment or review sub-fetch is logged and leaves that list empty;
+    the PR is still returned. Returns None if the base PR fetch fails.
     """
     try:
         # Fetch base PR data
@@ -172,8 +179,8 @@ def fetch_pr_details(
                 issue_comments.append(
                     {
                         "id": comment.get("id"),
-                        "user": comment.get("user", {}).get("login"),
-                        "user_type": comment.get("user", {}).get("type"),
+                        "user": (comment.get("user") or {}).get("login"),
+                        "user_type": (comment.get("user") or {}).get("type"),
                         "body": comment.get("body", ""),
                         "created_at": comment.get("created_at"),
                         "updated_at": comment.get("updated_at"),
@@ -192,8 +199,8 @@ def fetch_pr_details(
                 review_comments.append(
                     {
                         "id": comment.get("id"),
-                        "user": comment.get("user", {}).get("login"),
-                        "user_type": comment.get("user", {}).get("type"),
+                        "user": (comment.get("user") or {}).get("login"),
+                        "user_type": (comment.get("user") or {}).get("type"),
                         "body": comment.get("body", ""),
                         "path": comment.get("path"),
                         "line": comment.get("line"),
@@ -214,8 +221,8 @@ def fetch_pr_details(
                 reviews.append(
                     {
                         "id": review.get("id"),
-                        "user": review.get("user", {}).get("login"),
-                        "user_type": review.get("user", {}).get("type"),
+                        "user": (review.get("user") or {}).get("login"),
+                        "user_type": (review.get("user") or {}).get("type"),
                         "state": review.get("state"),
                         "body": review.get("body", ""),
                         "submitted_at": review.get("submitted_at"),
@@ -228,8 +235,8 @@ def fetch_pr_details(
         return {
             "pr_number": pr["number"],
             "title": pr["title"],
-            "author": pr.get("user", {}).get("login"),
-            "author_type": pr.get("user", {}).get("type"),
+            "author": (pr.get("user") or {}).get("login"),
+            "author_type": (pr.get("user") or {}).get("type"),
             "state": pr["state"],
             "created_at": pr["created_at"],
             "updated_at": pr["updated_at"],

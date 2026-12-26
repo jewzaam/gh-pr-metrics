@@ -156,3 +156,19 @@ def test_conftest_isolates_extract_comments_state_file():
         "never"
     )
     assert "test_state.yaml" in str(gh_pr_extract_comments.STATE_FILE)
+
+
+class TestKeepUnreadableCsvSafeCopy:
+    def test_second_copy_in_same_second_does_not_overwrite(self, tmp_path):
+        csv_file = tmp_path / "out.csv"
+        csv_file.write_text("first", encoding="utf-8")
+        with mock.patch(
+            "gh_pr_metrics.tempfile.gettempdir", return_value=str(tmp_path)
+        ):
+            gh_pr_metrics.keep_unreadable_csv(str(csv_file), ValueError("x"), None)
+            csv_file.write_text("second", encoding="utf-8")
+            gh_pr_metrics.keep_unreadable_csv(str(csv_file), ValueError("x"), None)
+        kept = sorted(
+            p.read_text(encoding="utf-8") for p in tmp_path.glob("out.csv.unreadable-*")
+        )
+        assert kept == ["first", "second"]

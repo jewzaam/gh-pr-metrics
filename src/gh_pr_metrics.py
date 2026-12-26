@@ -92,17 +92,40 @@ class ConditionalBotConfig:
             )
 
 
+def keep_unreadable_csv(csv_file: str, error: Exception, log: Any) -> None:
+    """Log that an unreadable CSV is about to be replaced and keep a copy of it.
+
+    The copy goes to the system temp directory so the old rows are not lost.
+    """
+    copy_path = Path(tempfile.gettempdir()) / (
+        f"{Path(csv_file).name}.unreadable-{datetime.now().strftime('%Y%m%d%H%M%S')}"
+    )
+    try:
+        shutil.copy2(csv_file, copy_path)
+        note = f"copy kept at {copy_path}"
+    except OSError as copy_error:
+        note = f"copy failed: {copy_error}"
+    if log:
+        log.error(
+            "Existing CSV %s could not be read (%s); its rows will not be "
+            "merged (%s)",
+            csv_file,
+            error,
+            note,
+        )
+
+
 class Config:
     """Application configuration loaded from YAML file."""
 
     def __init__(self, config_dict: Dict[str, Any]):
         """Initialize config from parsed YAML dict."""
         # AI bot detection
-        ai_bots = config_dict.get("ai_bots", {})
+        ai_bots = config_dict.get("ai_bots") or {}
         self.always_ai_bots: List[str] = ai_bots.get("always", [])
         self.conditional_bots: List[ConditionalBotConfig] = []
 
-        for bot_config in ai_bots.get("conditional", []):
+        for bot_config in ai_bots.get("conditional") or []:
             self.conditional_bots.append(
                 ConditionalBotConfig(
                     name=bot_config["name"],
@@ -177,6 +200,12 @@ def load_config(config_path: str) -> Config:
         if config_dict is None:
             return Config({})
 
+        if not isinstance(config_dict, dict):
+            raise ValueError(
+                f"Invalid configuration file {config_path}: "
+                "top level must be a mapping"
+            )
+
         # Validate output_pattern has placeholders if set
         output_pattern = config_dict.get("output_pattern")
         if (
@@ -186,7 +215,7 @@ def load_config(config_path: str) -> Config:
         ):
             raise ValueError(
                 f"Invalid output_pattern '{output_pattern}': "
-                "must contain {{owner}} and/or {{repo}} placeholders"
+                "must contain {owner} and/or {repo} placeholders"
             )
 
         return Config(config_dict)
@@ -284,9 +313,21 @@ class StateManager:
 
                 if self._state_file.exists():
                     backup_path = self._state_file.with_suffix(".yaml.bak")
-                    shutil.copy2(str(self._state_file), str(backup_path))
+                    try:
+                        with open(self._state_file, "r", encoding="utf-8") as cur:
+                            yaml.safe_load(cur)
+                        shutil.copy2(str(self._state_file), str(backup_path))
+                    except yaml.YAMLError as parse_error:
+                        # Do not overwrite a good backup with a corrupt file
+                        if self._logger:
+                            self._logger.warning(
+                                "State file %s is not valid YAML (%s); "
+                                "keeping existing backup",
+                                self._state_file,
+                                parse_error,
+                            )
 
-                os.rename(temp_path, str(self._state_file))
+                os.replace(temp_path, str(self._state_file))
             except Exception:
                 try:
                     os.unlink(temp_path)
@@ -315,7 +356,8 @@ class StateManager:
         """
         Get state for a repository (timestamp and csv_file).
         Returns dict with 'timestamp' and 'csv_file' keys, or None if not found.
-        Raises ValueError if state is malformed. Thread-safe.
+        Raises ValueError if state is malformed, and RuntimeError if the state
+        file and its backup are both corrupt. Thread-safe.
         """
         state = self.load()
         repo_key = self.get_repo_remote_url(owner, repo)
@@ -566,8 +608,7 @@ class CSVManager:
                 )
             return existing_data
         except Exception as e:
-            if self._logger:
-                self._logger.warning("Failed to read existing CSV %s: %s", csv_file, e)
+            keep_unreadable_csv(csv_file, e, self._logger)
             return {}
 
     @with_lock
@@ -604,7 +645,8 @@ class CSVManager:
                         for row in reader:
                             pr_number = int(row[PR_NUMBER_FIELD])
                             existing_data[pr_number] = row
-                except Exception:
+                except Exception as e:
+                    keep_unreadable_csv(output_file, e, self._logger)
                     existing_data = {}
 
             # Update existing data with new metrics
@@ -643,7 +685,7 @@ class CSVManager:
                     writer.writerows(all_metrics)
 
                 # Atomic rename
-                os.rename(temp_path, output_file)
+                os.replace(temp_path, output_file)
                 if self._logger:
                     self._logger.debug(
                         "Wrote %d PRs to %s", len(all_metrics), output_file
@@ -1157,7 +1199,7 @@ class MetricsGenerator:
                 pr, owner, repo, token
             )
         except Exception as e:
-            self.logger.debug("Error getting ready time for PR #%d: %s", pr_number, e)
+            self.logger.warning("Error getting ready time for PR #%d: %s", pr_number, e)
             metrics["ready_for_review_at"] = pr["created_at"]
             errors.append(f"ready_time: {e}")
 
@@ -1179,7 +1221,7 @@ class MetricsGenerator:
             metrics["non_ai_bot_login_names"] = non_ai_bot_names
             metrics["ai_bot_login_names"] = ai_bot_names
         except Exception as e:
-            self.logger.debug("Error counting comments for PR #%d: %s", pr_number, e)
+            self.logger.warning("Error counting comments for PR #%d: %s", pr_number, e)
             metrics["total_comment_count"] = 0
             metrics["non_ai_bot_comment_count"] = 0
             metrics["ai_bot_comment_count"] = 0
@@ -1196,7 +1238,7 @@ class MetricsGenerator:
             metrics["unique_change_requesters"] = unique_requesters
             metrics["approval_count"] = approvals
         except Exception as e:
-            self.logger.debug("Error getting reviews for PR #%d: %s", pr_number, e)
+            self.logger.warning("Error getting reviews for PR #%d: %s", pr_number, e)
             metrics["changes_requested_count"] = 0
             metrics["unique_change_requesters"] = 0
             metrics["approval_count"] = 0
@@ -1231,7 +1273,7 @@ class MetricsGenerator:
             metrics["days_in_review"] = round(days_in_review, 2)
 
         except Exception as e:
-            self.logger.debug(
+            self.logger.warning(
                 "Error calculating time metrics for PR #%d: %s", pr_number, e
             )
             metrics["days_open"] = ""
@@ -1287,7 +1329,7 @@ class MetricsGenerator:
             updates["non_ai_bot_login_names"] = non_ai_bot_names
             updates["ai_bot_login_names"] = ai_bot_names
         except Exception as e:
-            self.logger.debug(
+            self.logger.warning(
                 "Error counting comments for PR #%d: %s",
                 pr_json_data.get("pr_number", "?"),
                 e,
@@ -1738,7 +1780,7 @@ def process_pr(
             pr, owner, repo, token
         )
     except Exception as e:
-        logger.debug("Error getting ready time for PR #%d: %s", pr_number, e)
+        logger.warning("Error getting ready time for PR #%d: %s", pr_number, e)
         metrics["ready_for_review_at"] = pr["created_at"]
         errors.append(f"ready_time: {e}")
 
@@ -1760,7 +1802,7 @@ def process_pr(
         metrics["non_ai_bot_login_names"] = non_ai_bot_names
         metrics["ai_bot_login_names"] = ai_bot_names
     except Exception as e:
-        logger.debug("Error counting comments for PR #%d: %s", pr_number, e)
+        logger.warning("Error counting comments for PR #%d: %s", pr_number, e)
         metrics["total_comment_count"] = 0
         metrics["non_ai_bot_comment_count"] = 0
         metrics["ai_bot_comment_count"] = 0
@@ -1777,7 +1819,7 @@ def process_pr(
         metrics["unique_change_requesters"] = unique_requesters
         metrics["approval_count"] = approvals
     except Exception as e:
-        logger.debug("Error getting reviews for PR #%d: %s", pr_number, e)
+        logger.warning("Error getting reviews for PR #%d: %s", pr_number, e)
         metrics["changes_requested_count"] = 0
         metrics["unique_change_requesters"] = 0
         metrics["approval_count"] = 0
@@ -1812,7 +1854,7 @@ def process_pr(
         metrics["days_in_review"] = round(days_in_review, 2)
 
     except Exception as e:
-        logger.debug("Error calculating time metrics for PR #%d: %s", pr_number, e)
+        logger.warning("Error calculating time metrics for PR #%d: %s", pr_number, e)
         metrics["days_open"] = ""
         metrics["days_in_review"] = ""
         errors.append(f"time_metrics: {e}")
@@ -2060,7 +2102,7 @@ def update_single_pr(
             pr, owner, repo, token, config, pr_fetcher, metrics_generator
         )
     except Exception as e:
-        logger.error("Failed to process PR #%d: %s", pr_number, e)
+        logger.error("Failed to process PR #%d: %s", pr_number, e, exc_info=True)
         return EXIT_ERROR
 
     # Read existing CSV
@@ -2331,6 +2373,7 @@ def process_repository(
                             chunk_info_str,
                             pr_number,
                             e,
+                            exc_info=True,
                         )
 
             # CSV already written incrementally during processing
@@ -2506,7 +2549,11 @@ def main() -> int:
     logger.debug("Arguments: %s", args)
 
     # Check for failed PRs from previous runs
-    failed_count = state_manager.get_all_failed_prs_count()
+    try:
+        failed_count = state_manager.get_all_failed_prs_count()
+    except RuntimeError as e:
+        logger.error("State file validation failed: %s", e)
+        return EXIT_ERROR
     if failed_count > 0:
         logger.warning(
             "Found %d previously failed PR(s) tracked across all repositories",
@@ -2630,7 +2677,7 @@ def main() -> int:
 
             try:
                 repo_state = state_manager.get_repo_state(owner, repo)
-            except ValueError as e:
+            except (ValueError, RuntimeError) as e:
                 logger.error("State file validation failed: %s", e)
                 return EXIT_ERROR
 
@@ -2765,7 +2812,11 @@ def main() -> int:
             return EXIT_ERROR
 
         # Parse start date (required for --init)
-        start_date = parse_timestamp(args.start)
+        try:
+            start_date = parse_timestamp(args.start)
+        except ValueError as e:
+            logger.error("Invalid --start: %s", e)
+            return EXIT_ERROR
         logger.info("Using start date: %s", start_date.isoformat())
 
         # Filter out already-tracked repos to get accurate count
@@ -3001,7 +3052,7 @@ def main() -> int:
 
         try:
             repo_state = state_manager.get_repo_state(owner, repo)
-        except ValueError as e:
+        except (ValueError, RuntimeError) as e:
             logger.error("State file validation failed: %s", e)
             return EXIT_ERROR
 
@@ -3079,8 +3130,12 @@ def main() -> int:
         output_file = expand_output_pattern(reg_pattern, owner, repo)
 
     # Get time range from args (--start is required, validated above)
-    end_date = parse_timestamp(args.end) if args.end else datetime.now(timezone.utc)
-    start_date = parse_timestamp(args.start)
+    try:
+        end_date = parse_timestamp(args.end) if args.end else datetime.now(timezone.utc)
+        start_date = parse_timestamp(args.start)
+    except ValueError as e:
+        logger.error("Invalid --start/--end: %s", e)
+        return EXIT_ERROR
 
     if start_date >= end_date:
         logger.error("Start date must be before end date")
@@ -3156,7 +3211,12 @@ def main() -> int:
                             updated_str,
                         )
                     except Exception as e:
-                        logger.error("Failed to process PR #%d: %s", pr["number"], e)
+                        logger.error(
+                            "Failed to process PR #%d: %s",
+                            pr["number"],
+                            e,
+                            exc_info=True,
+                        )
 
             csv_manager.write_csv(metrics, None, merge_mode=False)
             logger.info("Successfully processed %d pull requests", len(metrics))
@@ -3166,7 +3226,7 @@ def main() -> int:
             logger.error("GitHub API error: %s", e)
             return EXIT_ERROR
         except Exception as e:
-            logger.error("Unexpected error: %s", e, exc_info=args.debug)
+            logger.error("Unexpected error: %s", e, exc_info=True)
             return EXIT_ERROR
 
 
@@ -3278,11 +3338,7 @@ def parse_timestamp(timestamp_str: str) -> datetime:
 
     try:
         # Try Unix timestamp first
-        dt = datetime.fromtimestamp(float(timestamp_str))
-        # Make timezone-aware if naive
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return dt
+        return datetime.fromtimestamp(float(timestamp_str), tz=timezone.utc)
     except ValueError, OverflowError:
         try:
             # Try ISO 8601 / RFC 3339

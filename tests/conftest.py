@@ -55,6 +55,16 @@ def isolate_state_file(tmp_path, monkeypatch):
 
     monkeypatch.setattr(gh_pr_metrics, "STATE_FILE", test_state_file)
 
+    # gh_pr_extract_comments has its own STATE_FILE constant, and tests may
+    # build ~/... paths directly: point both at the temp directory.
+    import gh_pr_extract_comments
+
+    monkeypatch.setattr(gh_pr_extract_comments, "STATE_FILE", test_state_file)
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("USERPROFILE", str(fake_home))
+
     # Recreate state_manager with the patched STATE_FILE
     gh_pr_metrics.state_manager = gh_pr_metrics.StateManager(
         logger=gh_pr_metrics.logger

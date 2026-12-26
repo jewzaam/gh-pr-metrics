@@ -9,7 +9,7 @@ Command line arguments:
 - repo URL (default: github.com)
 - repo owner (default: current repo's owner)
 - repo name (default: current repo's name)
-- start timestamp (default: 1 year ago)
+- start timestamp (required)
 - end timestamp (default: now)
 
 The output will be a CSV containing the information per PR.

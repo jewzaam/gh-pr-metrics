@@ -28,7 +28,7 @@ RESET := \033[0m
 -include make/test.mk
 
 .DEFAULT_GOAL := check
-.PHONY: help check all all-data reprocess format
+.PHONY: help check all all-data reprocess format update
 
 check: test-format test-lint test-typecheck test-unit test-coverage ## Run all quality checks (read-only)
 
@@ -47,7 +47,7 @@ help: ## Display this help message
 	@grep -hE '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-32s\033[0m %s\n", $$1, $$2}'
 
 update: ## Fetch/update PR data for all tracked repositories
-	@GITHUB_TOKEN=$(gh auth token) gh-pr-metrics --workers 16 --update-all
+	@GITHUB_TOKEN=$$(gh auth token) gh-pr-metrics --workers 16 --update-all
 
 reprocess: ## Reprocess cached PR data with current config (no API calls)
 	@gh-pr-metrics --reprocess

@@ -2,7 +2,7 @@
 # GitHub PR Metrics Configuration Example
 # 
 # Copy this file to .gh-pr-metrics.yaml and customize as needed.
-# All configuration is optional - the tool provides sensible defaults.
+# All configuration is optional. Without `ai_bots`, no bot is classified as AI.
 #
 # See https://github.com/jewzaam/gh-pr-metrics for documentation
 

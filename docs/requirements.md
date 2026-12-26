@@ -35,7 +35,7 @@ This document defines the functional and non-functional requirements for a GitHu
 - **FR1.1.4**: Support both SSH and HTTPS git remote URL formats for auto-detection
 
 #### FR1.2: Time Range Configuration
-- **FR1.2.1**: Accept start timestamp parameter (default: today minus 365 days)
+- **FR1.2.1**: Accept start timestamp parameter (required for regular and `--init` runs; update modes use the state file)
 - **FR1.2.2**: Accept end timestamp parameter (default: current date/time)
 - **FR1.2.3**: Support common date formats (ISO 8601, RFC 3339, Unix timestamp)
 - **FR1.2.4**: Validate that start timestamp is before end timestamp
@@ -47,7 +47,7 @@ This document defines the functional and non-functional requirements for a GitHu
 
 #### FR1.5: Bot Classification
 - **FR1.5.1**: Accept `--ai-bot-regex` parameter to identify AI bots
-- **FR1.5.2**: Default regex pattern: `cursor\[bot\]`
+- **FR1.5.2**: No AI bots are defined by default; configure them under `ai_bots` in the config file (for example `cursor\[bot\]`)
 - **FR1.5.3**: Support standard regex syntax for pattern matching
 - **FR1.5.4**: Support empty/None pattern to disable AI bot detection (all bots treated as non-AI)
 

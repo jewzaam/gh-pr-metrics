@@ -97,11 +97,14 @@ def keep_unreadable_csv(csv_file: str, error: Exception, log: Any) -> None:
 
     The copy goes to the system temp directory so the old rows are not lost.
     """
-    copy_path = Path(tempfile.gettempdir()) / (
-        f"{Path(csv_file).name}.unreadable-{datetime.now().strftime('%Y%m%d%H%M%S')}"
-    )
     try:
-        shutil.copy2(csv_file, copy_path)
+        # mkstemp creates the file exclusively with a unique name and 0600
+        # permissions, so a pre-planted path or symlink cannot be followed.
+        fd, copy_path = tempfile.mkstemp(
+            prefix=f"{Path(csv_file).name}.unreadable-", dir=tempfile.gettempdir()
+        )
+        with os.fdopen(fd, "wb") as dst, open(csv_file, "rb") as src:
+            shutil.copyfileobj(src, dst)
         note = f"copy kept at {copy_path}"
     except OSError as copy_error:
         note = f"copy failed: {copy_error}"
